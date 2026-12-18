@@ -146,16 +146,52 @@ export const SupabaseView: React.FC<{ activeRoomCode: string }> = ({ activeRoomC
               </dd>
             </div>
             <div className="py-2.5 flex items-center justify-between gap-4">
+              <dt className="text-slate-400">Tipo de clave en servidor</dt>
+              <dd
+                className={`font-mono text-xs font-medium ${
+                  status?.keyKind === 'service_role' || status?.keyKind === 'secret'
+                    ? 'text-emerald-400'
+                    : status?.keyKind === 'anon' || status?.keyKind === 'publishable'
+                      ? 'text-amber-400'
+                      : 'text-slate-300'
+                }`}
+              >
+                {status?.keyKind === 'service_role'
+                  ? 'service_role (válida)'
+                  : status?.keyKind === 'secret'
+                    ? 'sb_secret (válida)'
+                    : status?.keyKind === 'anon'
+                      ? 'anon (pública — cambiar)'
+                      : status?.keyKind === 'publishable'
+                        ? 'publishable (pública — cambiar)'
+                        : status?.keyKind === 'missing'
+                          ? 'Sin configurar'
+                          : 'No reconocida'}
+              </dd>
+            </div>
+            <div className="py-2.5 flex items-center justify-between gap-4">
               <dt className="text-slate-400">Tablas del esquema</dt>
-              <dd className={status?.schemaReady ? 'text-emerald-400 font-medium' : 'text-slate-400'}>
-                {status?.schemaReady ? 'Listas y verificadas' : 'Falta ejecutar schema.sql'}
+              <dd className={status?.schemaReady ? 'text-emerald-400 font-medium' : 'text-amber-400 font-medium'}>
+                {status?.schemaReady
+                  ? 'Listas y verificadas'
+                  : status?.missingTables && status.missingTables.length > 0
+                    ? `Faltan ${status.missingTables.length} tablas (${status.errorCode || 'PGRST205'})`
+                    : status?.errorCode === '42501'
+                      ? 'Bloqueado por RLS (42501)'
+                      : 'Falta ejecutar schema.sql'}
               </dd>
             </div>
           </dl>
 
-          <p className="text-xs text-slate-400 leading-relaxed">
+          <p className="text-xs text-slate-300 leading-relaxed">
             {testNote || status?.message || 'Cargando estado de Supabase...'}
           </p>
+
+          {status?.missingTables && status.missingTables.length > 0 && (
+            <p className="text-[11px] font-mono text-amber-300 bg-amber-950/40 border border-amber-800/60 rounded-md px-3 py-2">
+              Tablas pendientes: {status.missingTables.join(', ')}
+            </p>
+          )}
 
           <div className="rounded-lg bg-[#0d1015] border border-[#202633] p-4 space-y-2.5 text-xs text-slate-300 leading-relaxed">
             <p className="font-semibold text-slate-100 flex items-center gap-2">

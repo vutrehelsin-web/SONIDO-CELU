@@ -69,8 +69,11 @@ export interface SupabaseStatus {
   projectRef: string | null;
   urlHost: string | null;
   hasServiceKey: boolean;
+  keyKind?: 'service_role' | 'secret' | 'anon' | 'publishable' | 'unknown' | 'missing';
   reachable: boolean;
   schemaReady: boolean;
+  missingTables?: string[];
+  errorCode?: string | null;
   message: string;
   lastError: string | null;
   checkedAt: string;

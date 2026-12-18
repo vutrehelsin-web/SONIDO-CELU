@@ -283,30 +283,36 @@ app.post('/api/supabase/test', async (_req, res) => {
     return;
   }
   const testCode = 'SALA-TEST';
-  const okRoom = await upsertRoomInSupabase({
-    code: testCode,
-    name: 'Verificación SonidoHDMI',
-    sourceType: 'test_tone',
-    sampleRate: 48000,
-    channels: 2,
-    bufferMs: 120,
-    gain: 1,
-    isActive: false,
-    keepAliveEnabled: true,
-  });
+  const okRoom = await upsertRoomInSupabase(
+    {
+      code: testCode,
+      name: 'Verificación SonidoHDMI',
+      sourceType: 'test_tone',
+      sampleRate: 48000,
+      channels: 2,
+      bufferMs: 120,
+      gain: 1,
+      isActive: false,
+      keepAliveEnabled: true,
+    },
+    { force: true },
+  );
   const okState = okRoom
-    ? await recordStreamStateInSupabase({
-        roomCode: testCode,
-        status: 'idle',
-        sourceLabel: 'Prueba de conexión',
-        sampleRate: 48000,
-        channels: 2,
-        bufferMs: 120,
-        bitrateKbps: 0,
-        peakDb: -96,
-        senderConnected: false,
-        activeReceivers: 0,
-      })
+    ? await recordStreamStateInSupabase(
+        {
+          roomCode: testCode,
+          status: 'idle',
+          sourceLabel: 'Prueba de conexión',
+          sampleRate: 48000,
+          channels: 2,
+          bufferMs: 120,
+          bitrateKbps: 0,
+          peakDb: -96,
+          senderConnected: false,
+          activeReceivers: 0,
+        },
+        { force: true },
+      )
     : false;
 
   res.json({

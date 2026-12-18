@@ -120,3 +120,30 @@ create policy "deny_anon_connected_devices" on public.connected_devices
 drop policy if exists "deny_anon_transmission_events" on public.transmission_events;
 create policy "deny_anon_transmission_events" on public.transmission_events
   for all to anon using (false) with check (false);
+
+-- Permisos explícitos para service_role (backend Express) — RLS sigue bloqueando a anon
+grant usage on schema public to service_role;
+grant all on table public.audio_rooms to service_role;
+grant all on table public.audio_stream_states to service_role;
+grant all on table public.connected_devices to service_role;
+grant all on table public.transmission_events to service_role;
+grant usage, select on all sequences in schema public to service_role;
+
+drop policy if exists "allow_service_role_audio_rooms" on public.audio_rooms;
+create policy "allow_service_role_audio_rooms" on public.audio_rooms
+  for all to service_role using (true) with check (true);
+
+drop policy if exists "allow_service_role_stream_states" on public.audio_stream_states;
+create policy "allow_service_role_stream_states" on public.audio_stream_states
+  for all to service_role using (true) with check (true);
+
+drop policy if exists "allow_service_role_connected_devices" on public.connected_devices;
+create policy "allow_service_role_connected_devices" on public.connected_devices
+  for all to service_role using (true) with check (true);
+
+drop policy if exists "allow_service_role_transmission_events" on public.transmission_events;
+create policy "allow_service_role_transmission_events" on public.transmission_events
+  for all to service_role using (true) with check (true);
+
+-- Fuerza a PostgREST a recargar el caché de esquema inmediatamente (evita PGRST205)
+notify pgrst, 'reload schema';

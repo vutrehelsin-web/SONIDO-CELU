@@ -11,6 +11,13 @@ export type StreamStatus =
 
 export type DeviceRole = 'sender' | 'receiver';
 export type ConnectionState = 'connected' | 'reconnecting' | 'disconnected';
+export type SupabaseKeyKind =
+  | 'service_role'
+  | 'secret'
+  | 'anon'
+  | 'publishable'
+  | 'unknown'
+  | 'missing';
 
 export interface SupabaseRoomPayload {
   code: string;
@@ -57,15 +64,114 @@ export interface SupabaseStatusResult {
   projectRef: string | null;
   urlHost: string | null;
   hasServiceKey: boolean;
+  keyKind: SupabaseKeyKind;
   reachable: boolean;
   schemaReady: boolean;
+  missingTables: string[];
+  errorCode: string | null;
   message: string;
   lastError: string | null;
   checkedAt: string;
 }
 
+const REQUIRED_TABLES = [
+  'audio_rooms',
+  'audio_stream_states',
+  'connected_devices',
+  'transmission_events',
+] as const;
+
 let cachedClient: SupabaseClient | null = null;
 let cachedKeyFingerprint = '';
+let writeCooldownUntil = 0;
+let lastWarningAt = 0;
+
+function detectSupabaseKeyKind(rawKey: string): SupabaseKeyKind {
+  const key = rawKey.trim();
+  if (!key) return 'missing';
+  if (key.startsWith('sb_secret_')) return 'secret';
+  if (key.startsWith('sb_publishable_')) return 'publishable';
+
+  const parts = key.split('.');
+  if (parts.length === 3) {
+    try {
+      const payloadJson = Buffer.from(parts[1], 'base64url').toString('utf-8');
+      const payload = JSON.parse(payloadJson) as { role?: string };
+      if (payload.role === 'service_role') return 'service_role';
+      if (payload.role === 'anon') return 'anon';
+    } catch {
+      return 'unknown';
+    }
+  }
+  return 'unknown';
+}
+
+function isMissingTableError(error: { code?: string; message?: string } | null | undefined): boolean {
+  if (!error) return false;
+  const code = error.code || '';
+  const msg = (error.message || '').toLowerCase();
+  return (
+    code === 'PGRST205' ||
+    code === '42P01' ||
+    msg.includes('could not find the table') ||
+    msg.includes('schema cache') ||
+    msg.includes('does not exist')
+  );
+}
+
+function isPermissionError(error: { code?: string; message?: string } | null | undefined): boolean {
+  if (!error) return false;
+  const code = error.code || '';
+  const msg = (error.message || '').toLowerCase();
+  return code === '42501' || msg.includes('row-level security') || msg.includes('permission denied');
+}
+
+function warnOnce(message: string) {
+  const now = Date.now();
+  if (now - lastWarningAt > 60_000) {
+    lastWarningAt = now;
+    console.warn(message);
+  }
+}
+
+function handleWriteError(context: string, error: { code?: string; message?: string }) {
+  const now = Date.now();
+  if (isMissingTableError(error)) {
+    writeCooldownUntil = now + 60_000;
+    warnOnce(
+      `[Supabase] Faltan tablas en el esquema (${error.code || 'PGRST205'}). Ejecutá supabase/schema.sql en el SQL Editor y recargá el esquema.`,
+    );
+    return;
+  }
+  if (isPermissionError(error)) {
+    writeCooldownUntil = now + 60_000;
+    const keyKind = detectSupabaseKeyKind(process.env.SUPABASE_SERVICE_ROLE_KEY || '');
+    if (keyKind === 'anon' || keyKind === 'publishable') {
+      warnOnce(
+        `[Supabase] Permiso denegado (42501): la clave configurada es "${keyKind}", no service_role/secret. Reemplazala en Settings -> Secrets.`,
+      );
+    } else {
+      warnOnce(
+        `[Supabase] Permiso denegado (42501): ejecutá los GRANT a service_role en supabase/schema.sql y verificá la clave.`,
+      );
+    }
+    return;
+  }
+  warnOnce(`[Supabase] Error al ${context}: ${error.code || 'UNKNOWN'}`);
+}
+
+function shouldSkipWrites(options?: { force?: boolean }): boolean {
+  if (options?.force) return false;
+  const keyKind = detectSupabaseKeyKind(process.env.SUPABASE_SERVICE_ROLE_KEY || '');
+  if (keyKind === 'anon' || keyKind === 'publishable' || keyKind === 'missing') {
+    return true;
+  }
+  return Date.now() < writeCooldownUntil;
+}
+
+function clearWriteCooldown() {
+  writeCooldownUntil = 0;
+}
 
 function getEnvConfig() {
   const url = (process.env.SUPABASE_URL || '').trim();
@@ -114,6 +220,7 @@ export function getSupabaseClient(): SupabaseClient | null {
     },
   });
   cachedKeyFingerprint = fingerprint;
+  clearWriteCooldown();
   return cachedClient;
 }
 
@@ -125,6 +232,7 @@ export function isSupabaseConfigured(): boolean {
 export async function checkSupabaseStatus(): Promise<SupabaseStatusResult> {
   const { url, serviceKey } = getEnvConfig();
   const checkedAt = new Date().toISOString();
+  const keyKind = detectSupabaseKeyKind(serviceKey);
 
   let urlHost: string | null = null;
   try {
@@ -141,8 +249,11 @@ export async function checkSupabaseStatus(): Promise<SupabaseStatusResult> {
       projectRef,
       urlHost,
       hasServiceKey: Boolean(serviceKey),
+      keyKind,
       reachable: false,
       schemaReady: false,
+      missingTables: [],
+      errorCode: null,
       message: 'Faltan SUPABASE_URL y/o SUPABASE_SERVICE_ROLE_KEY en los secretos del servidor.',
       lastError: null,
       checkedAt,
@@ -156,8 +267,11 @@ export async function checkSupabaseStatus(): Promise<SupabaseStatusResult> {
       projectRef,
       urlHost,
       hasServiceKey: true,
+      keyKind,
       reachable: false,
       schemaReady: false,
+      missingTables: [],
+      errorCode: 'INVALID_URL',
       message: 'SUPABASE_URL no tiene un formato válido.',
       lastError: 'URL inválida',
       checkedAt,
@@ -165,40 +279,100 @@ export async function checkSupabaseStatus(): Promise<SupabaseStatusResult> {
   }
 
   try {
-    const { error } = await client
-      .from('audio_rooms')
-      .select('code', { count: 'exact', head: true })
-      .limit(1);
+    // Use real GET queries instead of HEAD so PostgREST reliably reports PGRST205 / 42P01 / 42501
+    const missingTables: string[] = [];
+    let firstErrorCode: string | null = null;
+    let permissionDenied = false;
+    let unexpectedError = false;
 
-    if (error) {
-      const missingTable =
-        error.code === '42P01' ||
-        error.message.includes('does not exist') ||
-        error.message.includes('Could not find the table');
+    const checks = await Promise.all(
+      REQUIRED_TABLES.map(async (table) => {
+        const res = await client.from(table).select('id').limit(1);
+        return { table, error: res.error };
+      }),
+    );
 
+    for (const check of checks) {
+      if (!check.error) continue;
+      if (!firstErrorCode && check.error.code) firstErrorCode = check.error.code;
+
+      if (isMissingTableError(check.error)) {
+        missingTables.push(check.table);
+      } else if (isPermissionError(check.error)) {
+        permissionDenied = true;
+      } else {
+        unexpectedError = true;
+      }
+    }
+
+    if (missingTables.length > 0) {
+      writeCooldownUntil = Date.now() + 60_000;
       return {
         configured: true,
         projectRef,
         urlHost,
         hasServiceKey: true,
-        reachable: missingTable,
+        keyKind,
+        reachable: true,
         schemaReady: false,
-        message: missingTable
-          ? 'Conexión activa, pero falta ejecutar supabase/schema.sql en el SQL Editor.'
-          : 'No se pudo consultar Supabase.',
-        lastError: missingTable ? 'Tablas no creadas aún' : 'Error de conexión o permisos',
+        missingTables,
+        errorCode: firstErrorCode || 'PGRST205',
+        message: `Conexión activa con Supabase, pero faltan las tablas en el esquema (${missingTables.join(', ')}). Pegá y ejecutá supabase/schema.sql en el SQL Editor de tu proyecto.`,
+        lastError: `Tablas faltantes (${firstErrorCode || 'PGRST205'})`,
         checkedAt,
       };
     }
 
+    if (permissionDenied) {
+      writeCooldownUntil = Date.now() + 60_000;
+      const isPublicKey = keyKind === 'anon' || keyKind === 'publishable';
+      return {
+        configured: true,
+        projectRef,
+        urlHost,
+        hasServiceKey: true,
+        keyKind,
+        reachable: true,
+        schemaReady: false,
+        missingTables: [],
+        errorCode: firstErrorCode || '42501',
+        message: isPublicKey
+          ? `La clave cargada en SUPABASE_SERVICE_ROLE_KEY es de tipo "${keyKind}" (pública). En Settings → Secrets reemplazala por la clave privada service_role / sb_secret_ desde Supabase → Project Settings → API.`
+          : 'Permisos insuficientes en Supabase (42501). Ejecutá el bloque actualizado de supabase/schema.sql (incluye los GRANT explícitos a service_role) en el SQL Editor.',
+        lastError: isPublicKey ? `Clave incorrecta (${keyKind})` : 'Faltan permisos para service_role (42501)',
+        checkedAt,
+      };
+    }
+
+    if (unexpectedError) {
+      return {
+        configured: true,
+        projectRef,
+        urlHost,
+        hasServiceKey: true,
+        keyKind,
+        reachable: false,
+        schemaReady: false,
+        missingTables: [],
+        errorCode: firstErrorCode,
+        message: 'No se pudo consultar Supabase. Revisá URL, clave y estado del proyecto.',
+        lastError: firstErrorCode || 'Error de consulta',
+        checkedAt,
+      };
+    }
+
+    clearWriteCooldown();
     return {
       configured: true,
       projectRef,
       urlHost,
       hasServiceKey: true,
+      keyKind,
       reachable: true,
       schemaReady: true,
-      message: 'Conectado a Supabase y tablas listas para registrar transmisiones y dispositivos.',
+      missingTables: [],
+      errorCode: null,
+      message: 'Conectado a Supabase y todas las tablas están listas para registrar transmisiones y dispositivos.',
       lastError: null,
       checkedAt,
     };
@@ -208,8 +382,11 @@ export async function checkSupabaseStatus(): Promise<SupabaseStatusResult> {
       projectRef,
       urlHost,
       hasServiceKey: true,
+      keyKind,
       reachable: false,
       schemaReady: false,
+      missingTables: [],
+      errorCode: 'NETWORK_ERROR',
       message: 'No se pudo alcanzar el servidor de Supabase.',
       lastError: 'Error de red',
       checkedAt,
@@ -217,9 +394,12 @@ export async function checkSupabaseStatus(): Promise<SupabaseStatusResult> {
   }
 }
 
-export async function upsertRoomInSupabase(room: SupabaseRoomPayload): Promise<boolean> {
+export async function upsertRoomInSupabase(
+  room: SupabaseRoomPayload,
+  options?: { force?: boolean },
+): Promise<boolean> {
   const client = getSupabaseClient();
-  if (!client) return false;
+  if (!client || shouldSkipWrites(options)) return false;
 
   try {
     const { error } = await client.from('audio_rooms').upsert(
@@ -240,21 +420,23 @@ export async function upsertRoomInSupabase(room: SupabaseRoomPayload): Promise<b
     );
 
     if (error) {
-      console.warn('[Supabase] Error al guardar sala:', error.code);
+      handleWriteError('guardar sala', error);
       return false;
     }
+    clearWriteCooldown();
     return true;
   } catch {
-    console.warn('[Supabase] Excepción al guardar sala');
+    warnOnce('[Supabase] Excepción al guardar sala');
     return false;
   }
 }
 
 export async function recordStreamStateInSupabase(
   state: SupabaseStreamStatePayload,
+  options?: { force?: boolean },
 ): Promise<boolean> {
   const client = getSupabaseClient();
-  if (!client) return false;
+  if (!client || shouldSkipWrites(options)) return false;
 
   try {
     const { error } = await client.from('audio_stream_states').insert({
@@ -273,19 +455,20 @@ export async function recordStreamStateInSupabase(
     });
 
     if (error) {
-      console.warn('[Supabase] Error al registrar estado:', error.code);
+      handleWriteError('registrar estado', error);
       return false;
     }
+    clearWriteCooldown();
     return true;
   } catch {
-    console.warn('[Supabase] Excepción al registrar estado');
+    warnOnce('[Supabase] Excepción al registrar estado');
     return false;
   }
 }
 
 export async function upsertDeviceInSupabase(device: SupabaseDevicePayload): Promise<boolean> {
   const client = getSupabaseClient();
-  if (!client) return false;
+  if (!client || shouldSkipWrites()) return false;
 
   const now = new Date().toISOString();
   try {
@@ -311,12 +494,13 @@ export async function upsertDeviceInSupabase(device: SupabaseDevicePayload): Pro
     );
 
     if (error) {
-      console.warn('[Supabase] Error al registrar dispositivo:', error.code);
+      handleWriteError('registrar dispositivo', error);
       return false;
     }
+    clearWriteCooldown();
     return true;
   } catch {
-    console.warn('[Supabase] Excepción al registrar dispositivo');
+    warnOnce('[Supabase] Excepción al registrar dispositivo');
     return false;
   }
 }
@@ -328,7 +512,7 @@ export async function recordEventInSupabase(
   clientId?: string | null,
 ): Promise<boolean> {
   const client = getSupabaseClient();
-  if (!client) return false;
+  if (!client || shouldSkipWrites()) return false;
 
   try {
     const { error } = await client.from('transmission_events').insert({
@@ -338,9 +522,10 @@ export async function recordEventInSupabase(
       details,
     });
     if (error) {
-      console.warn('[Supabase] Error al registrar evento:', error.code);
+      handleWriteError('registrar evento', error);
       return false;
     }
+    clearWriteCooldown();
     return true;
   } catch {
     return false;
