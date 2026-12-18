@@ -1,0 +1,228 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Reusable Hardened Primitives ----
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'oterofrenciscofabian@gmail.com';
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidRoomCode(code) {
+      return code is string && code.size() >= 4 && code.size() <= 24 && code.matches('^[A-Z0-9\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isRoomOwner(roomId) {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/audioRooms/$(roomId))
+        && get(/databases/$(database)/documents/audioRooms/$(roomId)).data.ownerId == request.auth.uid;
+    }
+
+    // ---- Entity Validation Blueprints ----
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'photoURL', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 512))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAudioRoom(data) {
+      return data.keys().hasAll([
+          'ownerId', 'name', 'code', 'sourceType', 'sampleRate', 'channels',
+          'bufferMs', 'gain', 'isActive', 'keepAliveEnabled', 'supabaseSync',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'name', 'code', 'sourceType', 'sampleRate', 'channels',
+          'bufferMs', 'gain', 'isActive', 'keepAliveEnabled', 'supabaseSync',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && isValidRoomCode(data.code)
+        && data.sourceType in ['system', 'device', 'test_tone']
+        && data.sampleRate in [24000, 44100, 48000]
+        && data.channels in [1, 2]
+        && data.bufferMs is int && data.bufferMs >= 40 && data.bufferMs <= 1000
+        && data.gain is number && data.gain >= 0 && data.gain <= 2
+        && data.isActive is bool
+        && data.keepAliveEnabled is bool
+        && data.supabaseSync is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStreamStateLog(data) {
+      return data.keys().hasAll([
+          'ownerId', 'roomCode', 'status', 'sourceLabel', 'sampleRate',
+          'channels', 'bufferMs', 'peakDb', 'activeReceivers', 'recordedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'roomCode', 'status', 'sourceLabel', 'sampleRate',
+          'channels', 'bufferMs', 'peakDb', 'activeReceivers', 'errorMessage', 'recordedAt'
+        ])
+        && isValidId(data.ownerId)
+        && isValidRoomCode(data.roomCode)
+        && data.status in ['idle', 'capturing', 'streaming', 'paused', 'reconnecting', 'stopped', 'error']
+        && data.sourceLabel is string && data.sourceLabel.size() >= 1 && data.sourceLabel.size() <= 120
+        && data.sampleRate in [24000, 44100, 48000]
+        && data.channels in [1, 2]
+        && data.bufferMs is int && data.bufferMs >= 40 && data.bufferMs <= 1000
+        && data.peakDb is number && data.peakDb >= -120 && data.peakDb <= 12
+        && data.activeReceivers is int && data.activeReceivers >= 0 && data.activeReceivers <= 500
+        && (!('errorMessage' in data) || (data.errorMessage is string && data.errorMessage.size() <= 240))
+        && data.recordedAt is timestamp;
+    }
+
+    function isValidSavedDevice(data) {
+      return data.keys().hasAll([
+          'ownerId', 'roomCode', 'clientId', 'role', 'deviceLabel',
+          'browserInfo', 'bluetoothReady', 'wakeLockActive', 'connectionState',
+          'lastSeenAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'roomCode', 'clientId', 'role', 'deviceLabel',
+          'browserInfo', 'bluetoothReady', 'wakeLockActive', 'connectionState',
+          'lastSeenAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && isValidRoomCode(data.roomCode)
+        && isValidId(data.clientId)
+        && data.role in ['sender', 'receiver']
+        && data.deviceLabel is string && data.deviceLabel.size() >= 1 && data.deviceLabel.size() <= 120
+        && data.browserInfo is string && data.browserInfo.size() >= 1 && data.browserInfo.size() <= 160
+        && data.bluetoothReady is bool
+        && data.wakeLockActive is bool
+        && data.connectionState in ['connected', 'reconnecting', 'disconnected']
+        && data.lastSeenAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // ---- /users/{userId} (PII Strictly Isolated) ----
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && (request.auth.uid == userId || isAdmin())
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'updatedAt']);
+      allow delete: if isVerifiedUser() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+    }
+
+    // ---- /audioRooms/{roomId} ----
+    match /audioRooms/{roomId} {
+      allow get: if isSignedIn() && isValidId(roomId) && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(roomId)
+        && isValidAudioRoom(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(roomId)
+        && isValidAudioRoom(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (existing().ownerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'sourceType', 'sampleRate', 'channels', 'bufferMs', 'gain',
+            'isActive', 'keepAliveEnabled', 'supabaseSync', 'updatedAt'
+          ]))
+          || isAdmin()
+        );
+      allow delete: if isVerifiedUser() && isValidId(roomId) && (existing().ownerId == request.auth.uid || isAdmin());
+
+      // ---- /audioRooms/{roomId}/states/{stateId} ----
+      match /states/{stateId} {
+        allow get: if isSignedIn() && isValidId(roomId) && isValidId(stateId)
+          && (existing().ownerId == request.auth.uid || isAdmin());
+        allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+        allow create: if isVerifiedUser()
+          && isValidId(roomId)
+          && isValidId(stateId)
+          && isValidStreamStateLog(incoming())
+          && incoming().ownerId == request.auth.uid
+          && incoming().recordedAt == request.time
+          && isRoomOwner(roomId);
+        allow update: if false;
+        allow delete: if isVerifiedUser() && isValidId(roomId) && isValidId(stateId)
+          && (existing().ownerId == request.auth.uid || isAdmin());
+      }
+
+      // ---- /audioRooms/{roomId}/devices/{deviceId} ----
+      match /devices/{deviceId} {
+        allow get: if isSignedIn() && isValidId(roomId) && isValidId(deviceId)
+          && (existing().ownerId == request.auth.uid || isAdmin());
+        allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+        allow create: if isVerifiedUser()
+          && isValidId(roomId)
+          && isValidId(deviceId)
+          && isValidSavedDevice(incoming())
+          && incoming().ownerId == request.auth.uid
+          && incoming().lastSeenAt == request.time
+          && incoming().updatedAt == request.time
+          && isRoomOwner(roomId);
+        allow update: if isVerifiedUser()
+          && isValidId(roomId)
+          && isValidId(deviceId)
+          && isValidSavedDevice(incoming())
+          && incoming().ownerId == existing().ownerId
+          && incoming().roomCode == existing().roomCode
+          && incoming().clientId == existing().clientId
+          && incoming().lastSeenAt == request.time
+          && incoming().updatedAt == request.time
+          && isRoomOwner(roomId)
+          && (
+            (existing().ownerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly([
+              'deviceLabel', 'browserInfo', 'bluetoothReady', 'wakeLockActive',
+              'connectionState', 'lastSeenAt', 'updatedAt'
+            ]))
+            || isAdmin()
+          );
+        allow delete: if isVerifiedUser() && isValidId(roomId) && isValidId(deviceId)
+          && (existing().ownerId == request.auth.uid || isAdmin());
+      }
+    }
+  }
+}

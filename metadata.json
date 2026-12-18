@@ -1,0 +1,6 @@
+{
+  "name": "SonidoHDMI",
+  "description": "Captura de audio HDMI o del sistema desde una PC hacia navegadores móviles persistentes con salida Bluetooth, registro de estados y dispositivos en Supabase y Firebase.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,256 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Perfil privado del usuario autenticado",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "displayName", "createdAt", "updatedAt"]
+    },
+    "AudioRoom": {
+      "title": "AudioRoom",
+      "description": "Sala persistente de captura y transmisión de audio HDMI a celular Bluetooth",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "code": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 24,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "sourceType": {
+          "type": "string",
+          "enum": ["system", "device", "test_tone"]
+        },
+        "sampleRate": {
+          "type": "integer",
+          "enum": [24000, 44100, 48000]
+        },
+        "channels": {
+          "type": "integer",
+          "enum": [1, 2]
+        },
+        "bufferMs": {
+          "type": "integer"
+        },
+        "gain": {
+          "type": "number"
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "keepAliveEnabled": {
+          "type": "boolean"
+        },
+        "supabaseSync": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "code",
+        "sourceType",
+        "sampleRate",
+        "channels",
+        "bufferMs",
+        "gain",
+        "isActive",
+        "keepAliveEnabled",
+        "supabaseSync",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StreamStateLog": {
+      "title": "StreamStateLog",
+      "description": "Registro persistente de cambios de estado de transmisión",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "roomCode": {
+          "type": "string",
+          "maxLength": 24,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["idle", "capturing", "streaming", "paused", "reconnecting", "stopped", "error"]
+        },
+        "sourceLabel": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "sampleRate": {
+          "type": "integer",
+          "enum": [24000, 44100, 48000]
+        },
+        "channels": {
+          "type": "integer",
+          "enum": [1, 2]
+        },
+        "bufferMs": {
+          "type": "integer"
+        },
+        "peakDb": {
+          "type": "number"
+        },
+        "activeReceivers": {
+          "type": "integer"
+        },
+        "errorMessage": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "recordedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "roomCode",
+        "status",
+        "sourceLabel",
+        "sampleRate",
+        "channels",
+        "bufferMs",
+        "peakDb",
+        "activeReceivers",
+        "recordedAt"
+      ]
+    },
+    "SavedDevice": {
+      "title": "SavedDevice",
+      "description": "Información persistente de dispositivos emisores y receptores conectados",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "roomCode": {
+          "type": "string",
+          "maxLength": 24,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "clientId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["sender", "receiver"]
+        },
+        "deviceLabel": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "browserInfo": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "bluetoothReady": {
+          "type": "boolean"
+        },
+        "wakeLockActive": {
+          "type": "boolean"
+        },
+        "connectionState": {
+          "type": "string",
+          "enum": ["connected", "reconnecting", "disconnected"]
+        },
+        "lastSeenAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "roomCode",
+        "clientId",
+        "role",
+        "deviceLabel",
+        "browserInfo",
+        "bluetoothReady",
+        "wakeLockActive",
+        "connectionState",
+        "lastSeenAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "UserProfile" },
+      "description": "Perfiles privados de usuario, aislados por propietario"
+    },
+    "/audioRooms/{roomId}": {
+      "schema": { "$ref": "AudioRoom" },
+      "description": "Salas persistentes de audio propiedad de cada usuario"
+    },
+    "/audioRooms/{roomId}/states/{stateId}": {
+      "schema": { "$ref": "StreamStateLog" },
+      "description": "Historial de estados de transmisión de la sala"
+    },
+    "/audioRooms/{roomId}/devices/{deviceId}": {
+      "schema": { "$ref": "SavedDevice" },
+      "description": "Dispositivos emisores y receptores registrados en la sala"
+    }
+  }
+}
